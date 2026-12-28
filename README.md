@@ -1,1 +1,237 @@
-# HOSB
+# Hypothesis-Oriented Schrödinger Bridges (HO-SB)
+
+**Hypothesis-Oriented Schrödinger Bridges (HO-SB)** is a complete, self-contained Python library and experiment suite for label-free, boundary-safe distribution transport using a frozen classifier $h$.
+
+Given unlabeled source samples $\mu_0$, unlabeled target samples $\mu_1$, and a frozen classifier $h$, HO-SB turns classifier decision ridges into a bounded static spatial barrier:
+
+$$V_h(x) = \frac{H(h_\tau(x))}{\log K} + w_{\mathrm{grad}} \tanh\!\left(\frac{\|\nabla_x h_\tau(x)\|_F^2}{c_g}\right)$$
+
+and solves the tilted Schrödinger bridge problem without requiring any target labels:
+
+- **Discrete solvers (pure NumPy/SciPy)**:
+  - `HOSinkhorn`: antithetic ambient or exact low-rank logit Brownian-bridge Monte Carlo, double-precision log-domain Sinkhorn scaling, and out-of-sample barycentric mapping.
+  - `FixedBasisHOSolver`: convex $M$-basis RBF semi-dual parameterization solved by L-BFGS.
+  - `Exact2DFeynmanKacSolver` & `exact_log_tilted_kernel_1d`: exact double-precision 1D Strang-split and 2D grid Feynman–Kac propagators with exact Doob $h$-transform sampling and spectral-gap diagnostics.
+- **Continuous generative solver (optional PyTorch)**:
+  - `HOSDE`: two-stage Girsanov importance sampling with a bounded Stage-1 steering drift (supporting exact rank-$r_W$ subspace projection for linear heads and mid-trajectory unlabeled bridge interpolations), Stage-2 Gaussian-mixture semi-dual training (supporting both frozen and learnable anchors) with unclipped discrete Girsanov weights, and closed-loop Euler–Maruyama rollout (`use_stage1=False` recovers `HO-SDE (base)`).
+- **Comparison baselines included**:
+  - Discrete: `SinkhornEOT`, `CORAL`, `JDOT`, `StaticDJS`.
+  - Continuous: `LightSB`, `LightSBM`, `DSBM` (Iterative Markovian Fitting), `TerminalPotentialSB` (`Terminal-V_h`), `AsymCESB` (`Asym-CE`), and unpinned `GuidedSDE` (`Guidance`, `DecayGuide`, `FK-Steering`).
+- **Calibration, metrics, and experiment CLI**:
+  - Label-free Kneedle $\lambda$ calibration (`calibrate_lambda_sinkhorn`, `select_lambda_kneedle`), transport/generative metrics (`CplAcc`, `BaryAcc`, `Flip`, `MargTV`, `SrcTV`, `ClsTV`, `LFD`, sliced $W_2$, `ESS/R`, paired-$t$, Holm–Bonferroni), and a unified experiment runner (`run_experiments.py`).
+
+---
+
+## 1. Installation
+
+Python 3.10+ is required.
+
+Core installation (`numpy` and `scipy` only — sufficient for `HOSinkhorn`, `FixedBasisHOSolver`, exact 1D/2D grid solvers, discrete baselines, and calibration):
+
+```bash
+pip install -e .
+```
+
+Include PyTorch for continuous `HOSDE` and continuous baselines:
+
+```bash
+pip install -e ".[torch]"
+```
+
+Verify your environment:
+
+```bash
+python run_experiments.py --check-env
+```
+
+---
+
+## 2. Library Quickstart
+
+### A. Discrete Matching, Kneedle Calibration, and Out-of-Sample Mapping (`HOSinkhorn`)
+
+```python
+import numpy as np
+from hosb import (
+    HOSinkhorn,
+    HypothesisPotential,
+    LinearClassifierHead,
+    calibrate_lambda_sinkhorn,
+    standardize_source_features,
+)
+
+# 1. Source-only isotropic RMS standardization preserving linear-head logits identically
+head = LinearClassifierHead(weight=W, bias=b, temperature=1.0)
+X0_std, X1_std, head_std, mean_0, rms_0 = standardize_source_features(X0, X1, head)
+
+# 2. Construct bounded two-term hypothesis potential V_h(x)
+potential = HypothesisPotential(head=head_std, w_grad=0.5)
+
+# 3. Label-free Kneedle calibration of lambda
+calib = calibrate_lambda_sinkhorn(
+    X0_std,
+    X1_std,
+    potential=potential,
+    eps=0.5,
+    lambda_grid=[0.0, 2.0, 5.0, 10.0, 20.0, 40.0],
+)
+
+# 4. Fit HO-Sinkhorn coupling and map unseen target queries out-of-sample
+solver = HOSinkhorn(potential=potential, eps=0.5, lam=calib.selected_lambda, n_bridges=16, n_steps=16)
+res = solver.fit(X0_std, X1_std)
+
+X1_test_std = (X1_test - mean_0) / rms_0
+oos = solver.transform(X1_test_std)
+barycenters = oos.barycenters  # shape: (N_test, d)
+```
+
+For general nonlinear classifiers or arbitrary bounded spatial barriers, pass a callable directly:
+
+```python
+potential = HypothesisPotential(potential_fn=my_barrier_fn)
+```
+
+### B. Continuous Generative Trajectories (`HOSDE`, PyTorch)
+
+```python
+from hosb import HOSDE, HypothesisPotential, LinearClassifierHead
+
+head = LinearClassifierHead(weight=W, bias=b, temperature=1.0)
+potential = HypothesisPotential(head=head, w_grad=0.5)
+
+# Set use_stage1=True for full two-stage Girsanov IS (HO-SDE),
+# or use_stage1=False for HO-SDE (base) under moderate barriers.
+model = HOSDE(
+    dim=X0.shape[1],
+    potential=potential,
+    eps=0.5,
+    lam=20.0,
+    n_anchors=64,
+    n_bridge_steps=12,
+    use_stage1=True,
+    use_lowrank_drift=True,  # confines Stage-1 drift to exact rank-r_W row space
+)
+
+history = model.fit(
+    X0,
+    X1,
+    stage1_steps=120,
+    stage1_interp_prob=0.5,  # mid-trajectory unlabeled bridge interpolations
+    stage2_steps=300,
+    stage2_alpha_l2=1e-4,
+    batch_size=64,
+    n_particles_train=4,
+    learn_anchors=False,     # freeze target-initialized anchors r_m (set True to jointly update)
+    grad_clip=8.0,
+)
+
+rollout = model.rollout(X0_test, n_steps=25, n_particles=6)
+trajectories = rollout.trajectory  # shape: (n_steps + 1, N_test, d)
+endpoints = rollout.endpoints      # shape: (N_test, d)
+```
+
+### C. Exact 1D / 2D Feynman–Kac Grid Reference
+
+```python
+from hosb import Exact2DFeynmanKacSolver, make_2d_curved_twin_lane
+
+data = make_2d_curved_twin_lane(n_train=200, n_test=200)
+exact = Exact2DFeynmanKacSolver(collocation=data.collocation, potential_fn=data.potential_fn, eps=0.75, n_steps=24)
+res = exact.solve(data.x0_train, data.x1_train, lam=18.0)
+traj, start_idx = exact.sample_trajectories(res, data.x0_train, data.x1_train, n_traj=200)
+```
+
+---
+
+## 3. Running Standalone Examples & Full Experiment Suite
+
+### Minimal Quickstart Examples
+
+```bash
+python examples/quickstart_ho_sinkhorn.py   # Pure NumPy/SciPy
+python examples/quickstart_ho_sde.py        # PyTorch continuous trajectories
+```
+
+### Unified Experiment CLI (`run_experiments.py`)
+
+List all 7 built-in experiment scripts:
+
+```bash
+python run_experiments.py --list
+```
+
+Run individual experiments (add `--quick` for a fast reduced run; results are saved as JSON in `outputs/` or `HOSB_OUTPUT_ROOT`):
+
+```bash
+# Pure NumPy/SciPy experiments
+python run_experiments.py --exp barrier --quick         # High-dim curvature barrier (d=2..64)
+python run_experiments.py --exp spectral_1d --quick     # 1D Strang-split spectral gap & DV bound
+python run_experiments.py --exp sinkhorn --quick        # Fast rates & discrete baseline audit
+python run_experiments.py --exp stress --quick          # Kneedle, bridge MC RMS, temp/rotation/OOD stress
+
+# PyTorch continuous experiments
+python run_experiments.py --exp twin_lane_2d --quick    # 2D Curved Twin-Lane exact vs continuous baselines
+python run_experiments.py --exp latent_stress --quick   # 24D moderate, high-barrier repair, 80/20 shift, w_grad ablation
+python run_experiments.py --exp lowrank_sde --quick     # 128D low-rank logit-subspace HO-SDE & ESS/R sweep
+
+# Or run all discrete / continuous / full experiments at once:
+python run_experiments.py --exp discrete --quick
+python run_experiments.py --exp continuous --quick
+python run_experiments.py --exp all --quick
+```
+
+### Running on Your Own Feature / Latent Caches
+
+The `sinkhorn`, `latent_stress`, and `lowrank_sde` experiments accept `--cache-path path/to/cache.npz` containing:
+- Required arrays: `x0_train` `(N0, d)`, `x1_train` `(N1, d)`, `head_weight` `(K, d)`, `head_bias` `(K,)`
+- Optional arrays: `y0_train`, `y1_train`, `x0_test`, `y0_test`, `x1_test`, `y1_test`, `temperature`
+
+Output and data directories can also be overridden via environment variables `HOSB_DATA_ROOT` and `HOSB_OUTPUT_ROOT`.
+
+---
+
+## 4. Running Tests
+
+Works with either `pytest` or standard-library `unittest`:
+
+```bash
+pytest -v
+# or without pytest:
+python -m unittest discover -s tests -v
+```
+
+---
+
+## 5. Repository Structure
+
+```text
+.
+├── README.md
+├── LICENSE
+├── pyproject.toml
+├── requirements.txt
+├── run_experiments.py                           # Unified CLI & environment self-check
+├── src/
+│   └── hosb/
+│       ├── __init__.py                          # Top-level public API
+│       ├── potential.py                         # LinearClassifierHead, HypothesisPotential (V_h), standardization
+│       ├── exact_grid.py                        # Exact 1D Strang-split & 2D log-space Feynman-Kac solvers
+│       ├── sinkhorn.py                          # HOSinkhorn (discrete solver) & FixedBasisHOSolver (L-BFGS)
+│       ├── sde.py                               # HOSDE (continuous two-stage Girsanov IS solver, PyTorch)
+│       ├── baselines.py                         # SinkhornEOT, CORAL, JDOT, StaticDJS, LightSB, LightSBM, DSBM, Terminal-V_h, Asym-CE, GuidedSDE
+│       ├── calibration.py                       # Kneedle lambda calibration, metrics (CplAcc/BaryAcc/LFD/ClsTV/W2/ESS), paired tests
+│       └── benchmarks.py                        # 1D/2D/high-dim benchmark generators & .npz feature cache loader
+├── experiments/
+│   ├── exp_highdim_barrier.py                   # High-dim curvature barrier scaling (concentric shells vs flat)
+│   ├── exp_spectral_gap_1d.py                   # 1D exact Strang-split spectral-gap & DV perturbation audit
+│   ├── exp_fast_rates_and_sinkhorn.py           # Finite-sample fast rates & discrete baseline comparison
+│   ├── exp_calibration_and_stress.py            # Kneedle monotonicity, bridge MC RMS, temp/rotation/OOD stress
+│   ├── exp_2d_continuous_is.py                  # 2D Curved Twin-Lane exact reference vs continuous baselines
+│   ├── exp_latent_stress_and_ablation.py        # 24D latent stress tests, asymmetric shift & w_grad ablation
+│   └── exp_lowrank_highdim_sde.py               # 128D low-rank logit-subspace HO-SDE & ESS/R sweep
+├── examples/
+│   ├── quickstart_ho_sinkhorn.py                # Minimal pure-NumPy/SciPy quickstart
+│   └── quickstart_ho_sde.py                     # Minimal PyTorch continuous quickstart
+└── tests/
+    └── test_hosb.py                             # Unit tests covering core solvers, exact grids, baselines, and metrics
+```
