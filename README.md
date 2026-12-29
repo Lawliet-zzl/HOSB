@@ -180,6 +180,8 @@ python run_experiments.py --exp continuous --quick
 python run_experiments.py --exp all --quick
 ```
 
+For complete paper preprocessing recipes, synthetic benchmark definitions, exact per-benchmark hyperparameter tables, random-seed protocols, and matched baseline specifications (omitted from the manuscript for conciseness), see [docs/EXPERIMENT_CONFIGS.md](docs/EXPERIMENT_CONFIGS.md).
+
 ### Running on Your Own Feature / Latent Caches
 
 The `sinkhorn`, `latent_stress`, and `lowrank_sde` experiments accept `--cache-path path/to/cache.npz` containing:
@@ -211,6 +213,8 @@ python -m unittest discover -s tests -v
 ├── pyproject.toml
 ├── requirements.txt
 ├── run_experiments.py                           # Unified CLI & environment self-check
+├── docs/
+│   └── EXPERIMENT_CONFIGS.md                    # Preprocessing, architectures, optimizer & benchmark hyperparameters
 ├── src/
 │   └── hosb/
 │       ├── __init__.py                          # Top-level public API
