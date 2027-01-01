@@ -4,16 +4,16 @@
 
 Given unlabeled source samples $\mu_0$, unlabeled target samples $\mu_1$, and a frozen classifier $h$, HO-SB turns classifier decision ridges into a bounded static spatial barrier:
 
-$$V_h(x) = \frac{H(h_\tau(x))}{\log K} + w_{\mathrm{grad}} \tanh\!\left(\frac{\|\nabla_x h_\tau(x)\|_F^2}{c_g}\right)$$
+$$V_h(x) = \frac{H(h_{\tau_{\mathrm{temp}}}(x))}{\log K} + w_{\mathrm{grad}} \tanh\!\left(\frac{\|\nabla_x h_{\tau_{\mathrm{temp}}}(x)\|_F^2}{c_g}\right)$$
 
-and solves the tilted Schrödinger bridge problem without requiring any target labels:
+and solves the single-stage convex tilted Schrödinger bridge problem without requiring any target labels, following a modular two-solver architecture (Section 2, Figure 2):
 
-- **Discrete solvers (pure NumPy/SciPy)**:
-  - `HOSinkhorn`: antithetic ambient or exact low-rank logit Brownian-bridge Monte Carlo, double-precision log-domain Sinkhorn scaling, and out-of-sample barycentric mapping.
+- **Discrete solver (pure NumPy/SciPy)**:
+  - `HOSinkhorn` (Algorithm 1, Section 2.2): three sequential steps — (1) score pairwise bridges via antithetic ambient or exact low-rank logit-subspace Brownian-bridge Monte Carlo, (2) balance marginals via double-precision log-domain Sinkhorn scaling, and (3) map unseen queries out-of-sample via valley barycentric projection.
   - `FixedBasisHOSolver`: convex $M$-basis RBF semi-dual parameterization solved by L-BFGS.
   - `Exact2DFeynmanKacSolver` & `exact_log_tilted_kernel_1d`: exact double-precision 1D Strang-split and 2D grid Feynman–Kac propagators with exact Doob $h$-transform sampling and spectral-gap diagnostics.
 - **Continuous generative solver (optional PyTorch)**:
-  - `HOSDE`: two-stage Girsanov importance sampling with a bounded Stage-1 steering drift (supporting exact rank-$r_W$ subspace projection for linear heads and mid-trajectory unlabeled bridge interpolations), Stage-2 Gaussian-mixture semi-dual training (supporting both frozen and learnable anchors) with unclipped discrete Girsanov weights, and closed-loop Euler–Maruyama rollout (`use_stage1=False` recovers `HO-SDE (base)`).
+  - `HOSDE` (Algorithm 2, Section 2.3): three non-alternating steps — (1) Stage 1 learns and freezes a bounded steering drift (supporting exact rank-$r_W$ logit-subspace projection for linear heads and mid-trajectory unlabeled bridge interpolations), (2) Stage 2 fits the Gaussian-mixture potential $v_\psi$ via unclipped discrete Girsanov importance sampling (supporting both frozen and learnable anchors), and (3) Inference rolls out closed-loop Euler–Maruyama trajectories (`use_stage1=False` recovers `HO-SDE (base)`).
 - **Comparison baselines included**:
   - Discrete: `SinkhornEOT`, `CORAL`, `JDOT`, `StaticDJS`.
   - Continuous: `LightSB`, `LightSBM`, `DSBM` (Iterative Markovian Fitting), `TerminalPotentialSB` (`Terminal-V_h`), `AsymCESB` (`Asym-CE`), and unpinned `GuidedSDE` (`Guidance`, `DecayGuide`, `FK-Steering`).
@@ -60,7 +60,7 @@ from hosb import (
     standardize_source_features,
 )
 
-# 1. Source-only isotropic RMS standardization preserving linear-head logits identically
+# 1. Clean-domain (source-fitted) isotropic RMS standardization preserving linear-head logits identically
 head = LinearClassifierHead(weight=W, bias=b, temperature=1.0)
 X0_std, X1_std, head_std, mean_0, rms_0 = standardize_source_features(X0, X1, head)
 
