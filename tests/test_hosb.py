@@ -316,6 +316,31 @@ class TestHOSB(unittest.TestCase):
         dsbm.fit(x0, x1, steps_per_round=8, batch_size=12)
         self.assertEqual(dsbm.rollout(x0[:4], n_steps=5, torch_potential_fn=v_torch).trajectory.shape, (6, 4, 8))
 
+    def test_prepare_datasets_cli(self) -> None:
+        import io
+        import importlib.util
+        from contextlib import redirect_stdout
+
+        script_path = Path(__file__).resolve().parents[1] / "scripts" / "prepare_datasets.py"
+        self.assertTrue(script_path.exists())
+        spec = importlib.util.spec_from_file_location("prepare_datasets", script_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        self.assertEqual(len(mod.ICONIC_10_CLASSES), 10)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            mod.main(["--list"])
+            mod.main(["--dataset", "imagenet1k"])
+            mod.main(["--dataset", "imagenet_c", "--corruptions", "blur"])
+            mod.main(["--dataset", "sdxl_10cls"])
+        out = buf.getvalue()
+        self.assertIn("zenodo.org/records/2535967", out)
+        self.assertIn("image-net.org/download.php", out)
+        self.assertIn("--confirm-large", out)
+        self.assertIn("stabilityai/stable-diffusion-xl-base-1.0", out)
+
 
 if __name__ == "__main__":
     unittest.main()

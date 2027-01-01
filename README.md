@@ -182,9 +182,30 @@ python run_experiments.py --exp all --quick
 
 For complete paper preprocessing recipes, synthetic benchmark definitions, exact per-benchmark hyperparameter tables, random-seed protocols, and matched baseline specifications (expanding the summary in Appendix E, Table 6 of the manuscript), see [docs/EXPERIMENT_CONFIGS.md](docs/EXPERIMENT_CONFIGS.md).
 
-### Running on Your Own Feature / Latent Caches
+### Downloading Real Datasets & Preparing Feature Caches
 
-The `sinkhorn`, `latent_stress`, and `lowrank_sde` experiments accept `--cache-path path/to/cache.npz` containing:
+No raw datasets or copyrighted images are stored in this repository. All synthetic/analytic benchmarks are generated on the fly with zero downloads, while all real-domain benchmarks are either **auto-downloaded** by [`scripts/prepare_datasets.py`](scripts/prepare_datasets.py) or accompanied by exact official download instructions:
+
+| Benchmark | Acquisition Mode | Command / Source |
+|---|---|---|
+| 1D Spectral, 2D Curved Twin-Lane, Curved Shell ($d=2\dots 64$), 4D Doob SDE | Built-in (zero download) | `python run_experiments.py --exp all --quick` |
+| **Colored-MNIST (24D Conv-VAE)** | **Auto-download** (`torchvision` MNIST) | `python scripts/prepare_datasets.py --dataset mnist_cmnist --extract-cache` |
+| **CIFAR-10 & CIFAR-10-C (64D RN56)** | **Auto-download** (Toronto + Zenodo `2535967` + `torch.hub` RN56) | `python scripts/prepare_datasets.py --dataset cifar10c --extract-cache` |
+| **CIFAR-100 & CIFAR-100-C (64D RN56)** | **Auto-download** (Toronto + Zenodo `3555552` + `torch.hub` RN56) | `python scripts/prepare_datasets.py --dataset cifar100c --extract-cache` |
+| **ImageNet-R** | **Auto-download** (`people.eecs.berkeley.edu/~hendrycks/imagenet-r.tar`) | `python scripts/prepare_datasets.py --dataset imagenet_r` |
+| **ImageNet-C** | **Auto-download** (Zenodo `2235448`, ~20 GB per archive) | `python scripts/prepare_datasets.py --dataset imagenet_c --corruptions blur --confirm-large` |
+| **ImageNet-1K (clean target/train)** | **Manual official download** (license-gated) | Register at https://www.image-net.org/download.php and place `val/` WNID subfolders (`python scripts/prepare_datasets.py --dataset imagenet1k` prints full steps) |
+| **ViT-B/16 (768D) & SDXL + IP-Adapter-Plus (128D)** | **Auto-download** pretrained weights (`torchvision` / Hugging Face) + local ImageNet-1K | `python scripts/prepare_datasets.py --dataset imagenet_r --extract-cache --imagenet-root /path/to/imagenet/val` and `--dataset sdxl_10cls --extract-cache --imagenet-root /path/to/imagenet/val` |
+
+Inspect all upstream URLs and options at any time:
+
+```bash
+python scripts/prepare_datasets.py --list
+```
+
+### Running on Prepared `.npz` Feature / Latent Caches
+
+The `sinkhorn`, `latent_stress`, and `lowrank_sde` experiments accept `--cache-path path/to/cache.npz` (as produced by `scripts/prepare_datasets.py --extract-cache`, or your own `.npz`) containing:
 - Required arrays: `x0_train` `(N0, d)`, `x1_train` `(N1, d)`, `head_weight` `(K, d)`, `head_bias` `(K,)`
 - Optional arrays: `y0_train`, `y1_train`, `x0_test`, `y0_test`, `x1_test`, `y1_test`, `temperature`
 
@@ -213,6 +234,8 @@ python -m unittest discover -s tests -v
 ├── pyproject.toml
 ├── requirements.txt
 ├── run_experiments.py                           # Unified CLI & environment self-check
+├── scripts/
+│   └── prepare_datasets.py                      # Auto-downloader, ImageNet-1K guide & .npz feature-cache builder
 ├── docs/
 │   └── EXPERIMENT_CONFIGS.md                    # Preprocessing, architectures, optimizer & benchmark hyperparameters
 ├── src/
