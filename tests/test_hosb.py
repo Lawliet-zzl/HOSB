@@ -5,7 +5,14 @@ Compatible with both `pytest -v` and `python -m unittest discover -s tests -v`.
 
 from __future__ import annotations
 
+import sys
 import unittest
+from pathlib import Path
+
+# Allow running tests directly from repo root without editable install
+_SRC_DIR = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(_SRC_DIR))
 
 import numpy as np
 

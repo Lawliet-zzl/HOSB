@@ -7,6 +7,14 @@ and full two-stage HO-SDE with bounded Girsanov steering drift.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+# Allow running directly from repo root without editable install
+_SRC_DIR = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(_SRC_DIR))
+
 import numpy as np
 
 from hosb import HOSDE, HypothesisPotential, LinearClassifierHead

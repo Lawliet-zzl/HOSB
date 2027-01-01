@@ -8,9 +8,9 @@ This document records the complete preprocessing recipes, synthetic benchmark de
 
 ### Clean-Domain (Classifier-Domain) Isotropic RMS Standardization
 
-In vision embedding spaces (CIFAR-10/100-C, ImageNet-R, ImageNet-C-200), both domains undergo strictly clean-domain (classifier-domain) isotropic RMS standardization using mean $\bar{z}_{\mathrm{cl}}$ and scalar RMS scale
+In vision embedding spaces (CIFAR-10/100-C, ImageNet-R, ImageNet-C-200), both domains undergo strictly clean-domain (classifier-domain) isotropic RMS standardization using mean $\bar{z}_{\mathrm{cl}}$ and scalar RMS norm scale
 
-$$\sigma_{\mathrm{cl},\mathrm{rms}} = \sqrt{\frac{1}{N d}\sum_{i=1}^{N}\|z_{\mathrm{cl}}^{(i)} - \bar{z}_{\mathrm{cl}}\|_2^2}, \qquad x = \frac{z - \bar{z}_{\mathrm{cl}}}{\sigma_{\mathrm{cl},\mathrm{rms}}},$$
+$$\sigma_{\mathrm{cl},\mathrm{rms}} = \sqrt{\frac{1}{N}\sum_{i=1}^{N}\|z_{\mathrm{cl}}^{(i)} - \bar{z}_{\mathrm{cl}}\|_2^2}, \qquad x = \frac{z - \bar{z}_{\mathrm{cl}}}{\sigma_{\mathrm{cl},\mathrm{rms}}},$$
 
 while linear classifier heads $(W_z, b_z)$ are rescaled identically to
 
@@ -20,7 +20,7 @@ This transformation preserves classifier logits identically ($W_x x + b_x \equiv
 
 ### Latent Encoders and Conditioning Projections
 
-- **24D Colored-MNIST**: $64 \times 64$ images are encoded by a 4-stage convolutional VAE trained solely on source-style images, paired with a frozen color-agnostic digit classifier.
+- **24D Colored-MNIST**: $64 \times 64$ images are encoded by a 4-stage convolutional VAE trained on unlabeled source and target images (zero target labels), paired with a frozen color-agnostic digit classifier.
 - **128D SDXL**: Conditioning latents are formed by clean-domain (classifier-domain ImageNet-1K) PCA projection of the $16 \times 2048$ OpenCLIP Resampler tokens of SDXL + IP-Adapter-Plus onto $\mathbb{R}^{128}$, paired with a frozen 10-class linear head ($r_W = 10$, exact orthonormal row-space basis $Q_W \in \mathbb{R}^{128 \times 10}$).
 
 ### Gradient Sensitivity Scale $c_g$
@@ -54,11 +54,11 @@ When $h_{\tau_{\mathrm{temp}}}(x) = \mathrm{softmax}((W_x x + b_x)/\tau_{\mathrm
 
 ### Continuous Solver (`HOSDE`, PyTorch)
 
-- **Stage-1 steering network (`SteeringDriftNet`)**: 2-layer `128`-unit SiLU MLP (`64`-unit on 2D) conditioned on $(x_{\mathrm{proj}}, r_{m,\mathrm{proj}}, s)$ (internal bridge time $s$) with bounded `tanh` output ($\|b_\phi\|_2 \le B_b$).
-- **Stage-1 training**: Adam optimizer with cosine learning-rate decay, gradient-norm clipping (`grad_clip = 8.0`), and `50%` mid-trajectory unlabeled bridge interpolations (`stage1_interp_prob = 0.5`).
+- **Stage-1 steering network (`SteeringDriftNet`)**: 2-layer `128`-unit SiLU MLP (`96`-unit on the paper 2D Twin-Lane suite; configurable via `drift_hidden_dim`) conditioned on $(x_{\mathrm{proj}}, r_{m,\mathrm{proj}}, s)$ (and on $s_m$ when mixture widths vary) with bounded `tanh` output ($\|b_\phi\|_2 \le B_b$).
+- **Stage-1 training**: Adam optimizer with cosine learning-rate decay, gradient-norm clipping (`grad_clip = 8.0` on Colored-MNIST and SDXL; `10.0` in Stage 1 and `25.0` in Stage 2 on 2D Twin-Lane), and `50%` mid-trajectory unlabeled bridge interpolations (`stage1_interp_prob = 0.5`).
 - **Stage-2 mixture potential**: $M$-component isotropic Gaussian mixture initialized from unlabeled target samples; scales clamped to $[s_{\min}, s_{\max}]$ with $L \ge \lceil \varepsilon / s_{\min}^2 \rceil$; unclipped discrete Girsanov weights with antithetic pairing for even $R_{\mathrm{tr}}$; Adam with cosine annealing and $\ell_2$ log-weight regularization `stage2_alpha_l2 = 1e-4` (zero-mean centering on 2D).
-- **Anchor policy**: `learn_anchors=False` freezes target-initialized anchors $r_m$ (2D Twin-Lane and 128D SDXL); `learn_anchors=True` jointly updates $(\alpha_m, r_m, s_m)$ (24D Colored-MNIST).
-- **Inference rollout**: $S$ Euler–Maruyama steps with $R_{\mathrm{inf}}$ shared-noise controlled particles per step (`use_stage1=False` recovers `HO-SDE (base)`).
+- **Batch sizes & anchor policy**: Batch sizes are `192` in Stage 1, `64` for standard `LightSB`, `48` for Colored-MNIST `HO-SDE (base)`, and `32` for SDXL `HO-SDE (base)` and Stage-2 `HO-SDE` (using the top-`48` nearest anchors on Colored-MNIST). `learn_anchors=False` freezes target-initialized anchors $r_m$ (2D Twin-Lane and 128D SDXL); `learn_anchors=True` jointly updates $(\alpha_m, r_m, s_m)$ (24D Colored-MNIST).
+- **Inference rollout & complexity**: $S$ Euler–Maruyama steps with $R_{\mathrm{inf}}$ shared-noise controlled particles per step (`use_stage1=False` recovers `HO-SDE (base)`). Training scales as $\mathcal{O}(T_{\mathrm{tr}} N_{\mathrm{b}} M R_{\mathrm{tr}} L)$ and inference evaluates $S M R_{\mathrm{inf}} L$ Euler-step barriers per rollout, compared with $S M$ for `LightSB`, $8 S$ for `FK-Steering`, and `6` rounds for `2D GSBM`.
 
 ---
 
@@ -79,17 +79,17 @@ All paper suites follow the zero-target-label protocol across three fixed random
 
 | Benchmark Suite | Dim ($d$) / $K$ | Pool ($N_{\mathrm{tr}}$ / $N_{\mathrm{ev}}$) | $\varepsilon$ | $\lambda$ / $w_{\mathrm{grad}}$ | Bridge / Rollout | Solver | Anchors / Optimization |
 |---|---|---|---|---|---|---|---|
-| Curved Shell (Sec. 3.3) | `2–64` / `2` | Exact PDE | `0.25` | Sweep / `0.0` | Radial PDE + SMC | Exact | — |
-| 1D Spectral (Sec. 4.3) | `1` / `2` | $\le 2 \times 10^6$ (`80` seeds) | `0.50` | `0–20` / `0.0` | $M_{\mathrm{mc}} = 16, L = 24$ | `HO-Sinkhorn` | $T_{\mathrm{sk}} \le 250$ (`float64`) |
-| Vision DV (Sec. 4.3) | `64–768` / `10–200` | `596–1000` / disjoint | `0.05–0.12` | `12–15` / `0.5–1.0`\* | $M_{\mathrm{mc}} \in [2, 64], L = 8$ | `HO-Sinkhorn` | vs. `256`-bridge ref. |
+| Curved Shell (Sec. 3.3) | `2–64` / `2` | Exact PDE | `0.25` | Sweep / `0.0` | Radial PDE + SMC | Exact | $R_b = 1.0, \delta_b = 0.20, v_0 = 1.0$ |
+| 1D Spectral (Sec. 4.3) | `1` / `2` | $\le 2 \times 10^6$ (`20–120` seeds) | `0.50` | `0–20` / `0.0` | $M_{\mathrm{mc}} = 16, L = 24$ | `HO-Sinkhorn` | $T_{\mathrm{sk}} \le 250$ (`float64`) |
+| Vision DV (Sec. 4.3) | `64–768` / `10–200` | `596–1000` / disjoint | `0.05–0.12` | `12–15` / `0.5–1.0`\* | $M_{\mathrm{mc}} \in \{4..64\}, L = 8$ | `HO-Sinkhorn` | vs. `256`-bridge ref. |
 | 2D Twin-Lane (Sec. 5.3) | `2` / `2` | `400` / `2,000` paths | `0.75` | `120, 240` / `0.08` | $R = 4/6, L = 8, S = 30$ | `HO-SDE` | $M = 400$, frozen $r_m$; `800/500`; grid $L = 30$ |
 | 4D Doob SDE (Sec. 5.3) | `4` / `4` | Fixed $v_\psi$ ($M = 16$) | `0.40` | `6.0` / `0.0` | $R_{\mathrm{inf}} \in [2, 64], S \in [5, 80]$ | Doob EM | $s_m \equiv 0.35, L = 8$ |
-| ViT-B/16 (Sec. 6.2) | `768` / `200` | `1000` / `200` pairs | `0.05` | `12.0` / `1.0` | $S = 20$, `24` cond. bridges | `HO-SDE (base)` | $M = 128$ ($L = 8, M_{\mathrm{mc}} = 16$); clean RMS |
+| ViT-B/16 (Sec. 6.2) | `768` / `200` | `1000` / `200` pairs | `0.05` | `12.0` / `1.0` | $S = 20$, `32` cond. bridges | `HO-SDE (base)` | $M = 128$ ($L = 8, M_{\mathrm{mc}} = 16$); clean RMS |
 | Colored-MNIST (Sec. 6.3) | `24` / `10` | `2500` / `1000` | `0.08` | `22, 55` / `0.5` | $R \in \{2/2, 4/4\}, L = 6, S = 30$ | `HO-SDE` | $M = 96$, learn $r_m$; `360/450` |
 | SDXL (Sec. 6.4) | `128` ($r_W = 10$) / `10` | Task A: `600/200`; Task B: `64/46`\*\* | `0.02` | `20, 35` / `0.5` | $R = 4/6, L = 5, S = 36$ | `HO-SDE` | $M = 300$ (clean IN-1K), frozen $r_m$; `400/320` |
 
-\* Vision DV uses $w_{\mathrm{grad}} = 0.5$ (CIFAR-10-C), $0.8$ (CIFAR-100-C), and $1.0$ (ImageNet-R, ImageNet-C-200).  
-\*\* SDXL decodes `40` test images per seed (`100` on the Task A large-pool audit); `Pool` lists shifted-source splits while both tasks share the clean ImageNet-1K target pool supplying the $M = 300$ frozen anchors.
+\* Vision DV uses $w_{\mathrm{grad}} = 0.5$ (CIFAR-10-C), $0.8$ (CIFAR-100-C), and $1.0$ (ImageNet-R, ImageNet-C-200); barrier ablations over $w_{\mathrm{grad}}$ on Colored-MNIST and SDXL appear in Table 8 of Appendix E.  
+\*\* SDXL decodes `40` test images per seed in Table 4 (`100` on expanded Task A with two-sided paired $t$-tests over per-image 3-seed means); `Pool` lists shifted-source splits while both tasks share the clean ImageNet-1K target pool supplying the $M = 300$ frozen anchors.
 
 ---
 

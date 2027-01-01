@@ -180,7 +180,7 @@ python run_experiments.py --exp continuous --quick
 python run_experiments.py --exp all --quick
 ```
 
-For complete paper preprocessing recipes, synthetic benchmark definitions, exact per-benchmark hyperparameter tables, random-seed protocols, and matched baseline specifications (omitted from the manuscript for conciseness), see [docs/EXPERIMENT_CONFIGS.md](docs/EXPERIMENT_CONFIGS.md).
+For complete paper preprocessing recipes, synthetic benchmark definitions, exact per-benchmark hyperparameter tables, random-seed protocols, and matched baseline specifications (expanding the summary in Appendix E, Table 6 of the manuscript), see [docs/EXPERIMENT_CONFIGS.md](docs/EXPERIMENT_CONFIGS.md).
 
 ### Running on Your Own Feature / Latent Caches
 
